@@ -1,4 +1,4 @@
-"""Minimal Windows push-to-talk application foundation.
+""""Minimal Windows push-to-talk application foundation.
 
 Hold F8 to record; release F8 to transcribe locally and type the result.
 The Whisper model must already exist on disk. No model or audio is uploaded.
@@ -90,7 +90,10 @@ class TTFUApp:
         except Exception as exc:
             self.recording = False
             self.set_status("ERROR · Microphone unavailable")
-            self.root.after(0, lambda: messagebox.showerror("TTFU microphone error", str(exc)))
+            error_text = str(exc)
+            self.root.after(
+                0, lambda: messagebox.showerror("TTFU microphone error", error_text)
+            )
 
     def stop_recording(self) -> None:
         self.recording = False
@@ -122,7 +125,10 @@ class TTFUApp:
                 self.set_status("TTFU · READY\nNo speech detected")
         except Exception as exc:
             self.set_status("ERROR · Transcription failed")
-            self.root.after(0, lambda: messagebox.showerror("TTFU transcription error", str(exc)))
+            error_text = str(exc)
+            self.root.after(
+                0, lambda: messagebox.showerror("TTFU transcription error", error_text)
+            )
         finally:
             # Drop the in-memory audio reference as soon as processing ends.
             del audio
