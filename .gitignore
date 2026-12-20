@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+models/**
+!models/.gitkeep
+build/
+dist/
+*.spec
+.DS_Store
