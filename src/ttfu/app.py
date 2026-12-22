@@ -70,7 +70,7 @@ class TTFUApp:
                 self.start_recording()
 
     def on_key_release(self, key: keyboard.Key | keyboard.KeyCode) -> None:
-        if key == keyboard.Key.f8:
+        if key == keyboard.Key.ctrl_r:
             with self.lock:
                 should_stop = self.recording and not self.closing
             if should_stop:
