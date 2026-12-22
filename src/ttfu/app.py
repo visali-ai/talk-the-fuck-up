@@ -1,4 +1,4 @@
-""""Minimal Windows push-to-talk application foundation.
+"""Minimal Windows push-to-talk application foundation.
 
 Hold F8 to record; release F8 to transcribe locally and type the result.
 The Whisper model must already exist on disk. No model or audio is uploaded.
