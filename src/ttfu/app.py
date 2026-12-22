@@ -47,7 +47,7 @@ class TTFUApp:
         self.root.attributes("-topmost", True)
         self.root.configure(bg="#202124")
         self.status = tk.Label(
-            self.root, text="TTFU · READY\nHold F8 to speak", fg="white",
+            self.root, text="TTFU · READY\nHold Right Ctrl to speak", fg="white",
             bg="#202124", font=("Segoe UI", 10, "bold"), padx=12, pady=12,
         )
         self.status.pack(fill="both", expand=True)
@@ -63,7 +63,7 @@ class TTFUApp:
             self.root.after(0, lambda: self.status.config(text=text) if not self.closing else None)
 
     def on_key_press(self, key: keyboard.Key | keyboard.KeyCode) -> None:
-        if key == keyboard.Key.f8:
+        if key == keyboard.Key.ctrl_r:
             with self.lock:
                 can_start = not self.recording and not self.processing and not self.closing
             if can_start:
@@ -105,7 +105,7 @@ class TTFUApp:
                     self.recording = False
                     return
                 self.stream = stream
-            self.set_status("● LISTENING\nRelease F8 to finish")
+            self.set_status("● LISTENING\nRelease Right Ctrl to finish")
         except Exception as exc:
             with self.lock:
                 self.recording = False
@@ -176,7 +176,7 @@ class TTFUApp:
         try:
             # Direct keyboard typing; clipboard is not used or modified.
             self.keyboard.type(text)
-            self.set_status("✓ COMPLETED\nHold F8 to speak again")
+            self.set_status("✓ COMPLETED\nHold Right Ctrl to speak again")
         except Exception:
             self.set_status("ERROR · Could not type text")
 
