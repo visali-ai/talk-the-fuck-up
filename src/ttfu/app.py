@@ -38,6 +38,7 @@ class TTFUApp:
         self.stream: sd.InputStream | None = None
         self.recording = False
         self.processing = False
+        self.closing = False
 
         self.root = tk.Tk()
         self.root.title("TTFU")
@@ -58,87 +59,140 @@ class TTFUApp:
         self.listener.start()
 
     def set_status(self, text: str) -> None:
-        self.root.after(0, lambda: self.status.config(text=text))
+        if not self.closing:
+            self.root.after(0, lambda: self.status.config(text=text) if not self.closing else None)
 
     def on_key_press(self, key: keyboard.Key | keyboard.KeyCode) -> None:
-        if key == keyboard.Key.f8 and not self.recording and not self.processing:
-            self.start_recording()
+        if key == keyboard.Key.f8:
+            with self.lock:
+                can_start = not self.recording and not self.processing and not self.closing
+            if can_start:
+                self.start_recording()
 
     def on_key_release(self, key: keyboard.Key | keyboard.KeyCode) -> None:
-        if key == keyboard.Key.f8 and self.recording:
-            self.stop_recording()
+        if key == keyboard.Key.f8:
+            with self.lock:
+                should_stop = self.recording and not self.closing
+            if should_stop:
+                self.stop_recording()
 
-    def audio_callback(self, indata: np.ndarray, frames: int, time_info: object, status: sd.CallbackFlags) -> None:
-        if status:
-            # Device status is intentionally not logged; spoken content is never logged.
-            pass
+    def audio_callback(
+        self, indata: np.ndarray, frames: int, time_info: object,
+        status: sd.CallbackFlags,
+    ) -> None:
+        # Never log audio or device callback details.
         with self.lock:
-            if self.recording:
+            if self.recording and not self.closing:
                 self.audio_chunks.append(indata[:, 0].copy())
 
     def start_recording(self) -> None:
+        with self.lock:
+            if self.recording or self.processing or self.closing:
+                return
+            self.audio_chunks.clear()
+            self.recording = True
+
         try:
-            with self.lock:
-                self.audio_chunks.clear()
-                self.recording = True
-            self.stream = sd.InputStream(
+            stream = sd.InputStream(
                 samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32",
                 callback=self.audio_callback,
             )
-            self.stream.start()
+            stream.start()
+            with self.lock:
+                if self.closing:
+                    stream.stop()
+                    stream.close()
+                    self.recording = False
+                    return
+                self.stream = stream
             self.set_status("● LISTENING\nRelease F8 to finish")
         except Exception as exc:
-            self.recording = False
+            with self.lock:
+                self.recording = False
+                self.audio_chunks.clear()
             self.set_status("ERROR · Microphone unavailable")
             error_text = str(exc)
-            self.root.after(
-                0, lambda: messagebox.showerror("TTFU microphone error", error_text)
-            )
+            if not self.closing:
+                self.root.after(
+                    0, lambda: messagebox.showerror("TTFU microphone error", error_text)
+                )
 
     def stop_recording(self) -> None:
-        self.recording = False
-        if self.stream is not None:
-            self.stream.stop()
-            self.stream.close()
-            self.stream = None
         with self.lock:
-            audio = np.concatenate(self.audio_chunks) if self.audio_chunks else np.array([], dtype=np.float32)
-            self.audio_chunks.clear()
+            if not self.recording or self.closing:
+                return
+            self.recording = False
+            stream = self.stream
+            self.stream = None
+
+        if stream is not None:
+            try:
+                stream.stop()
+            finally:
+                stream.close()
+
+        with self.lock:
+            chunks = self.audio_chunks
+            self.audio_chunks = []
+            audio = np.concatenate(chunks) if chunks else np.array([], dtype=np.float32)
+            self.processing = bool(audio.size)
+
         if audio.size == 0:
             self.set_status("TTFU · READY\nNo audio captured")
             return
-        self.processing = True
-        self.set_status("◌ PROCESSING\nTranscribing offline…")
-        threading.Thread(target=self.transcribe_and_type, args=(audio,), daemon=True).start()
 
-    def transcribe_and_type(self, audio: np.ndarray) -> None:
+        self.set_status("◌ PROCESSING\nTranscribing offline…")
+        threading.Thread(
+            target=self.transcribe_audio, args=(audio,), daemon=True
+        ).start()
+
+    def transcribe_audio(self, audio: np.ndarray) -> None:
         try:
             segments, _info = self.model.transcribe(
                 audio, language="en", beam_size=5, vad_filter=True,
             )
+            # faster-whisper yields segments lazily; consume them before releasing audio.
             text = "".join(segment.text for segment in segments).strip()
             if text:
-                # Direct keyboard typing; clipboard is not used or modified.
-                self.keyboard.type(text)
-                self.set_status("✓ COMPLETED\nHold F8 to speak again")
+                # Tk and keyboard output are scheduled on the UI thread.
+                self.root.after(0, lambda: self.deliver_text(text))
             else:
                 self.set_status("TTFU · READY\nNo speech detected")
         except Exception as exc:
             self.set_status("ERROR · Transcription failed")
             error_text = str(exc)
-            self.root.after(
-                0, lambda: messagebox.showerror("TTFU transcription error", error_text)
-            )
+            if not self.closing:
+                self.root.after(
+                    0, lambda: messagebox.showerror("TTFU transcription error", error_text)
+                )
         finally:
-            # Drop the in-memory audio reference as soon as processing ends.
             del audio
-            self.processing = False
+            with self.lock:
+                self.processing = False
+
+    def deliver_text(self, text: str) -> None:
+        if self.closing:
+            return
+        try:
+            # Direct keyboard typing; clipboard is not used or modified.
+            self.keyboard.type(text)
+            self.set_status("✓ COMPLETED\nHold F8 to speak again")
+        except Exception:
+            self.set_status("ERROR · Could not type text")
 
     def close(self) -> None:
-        self.recording = False
-        if self.stream is not None:
-            self.stream.stop()
-            self.stream.close()
+        with self.lock:
+            self.closing = True
+            self.recording = False
+            stream = self.stream
+            self.stream = None
+            self.audio_chunks.clear()
+
+        if stream is not None:
+            try:
+                stream.stop()
+            finally:
+                stream.close()
         self.listener.stop()
         self.root.destroy()
 
